@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  sim-formal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install cocotb
+        run: pip install -r requirements.txt
+
+      - name: Simulation (cocotb + GHDL)
+        run: make sim
+
+      - name: Formal (SymbiYosys + ghdl plugin)
+        run: make formal

@@ -1,0 +1,8 @@
+{
+    "recommendations": [
+        "ms-vscode-remote.remote-wsl",
+        "hbohlen.vhdl-ls",
+        "ms-python.python",
+        "surfer-project.surfer"
+    ]
+}

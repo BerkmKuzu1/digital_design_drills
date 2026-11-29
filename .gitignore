@@ -1,0 +1,28 @@
+# Python / cocotb
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+results.xml
+sim_build/
+*.vcd
+*.ghw
+*.fst
+
+# GHDL
+*.cf
+*.o
+work/
+
+# SymbiYosys output folders (named after the .sby file / task)
+formal/*_prove/
+formal/*_bmc/
+formal/*_cover/
+formal/*/
+
+# Vivado
+.Xil/
+*.jou
+*.log
+*.str
+vivado_proj/

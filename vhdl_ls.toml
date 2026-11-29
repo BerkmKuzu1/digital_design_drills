@@ -1,0 +1,10 @@
+# Config for VHDL-LS (VS Code extension "hbohlen.vhdl-ls"): go-to-definition,
+# live error checking. Each drill's RTL goes into the "work" library.
+standard = "2008"
+
+[libraries]
+work.files = [
+    "*/*/rtl/*.vhd",
+    "*/*/formal/*.vhd",
+    "*/fpga/*.vhd",
+]

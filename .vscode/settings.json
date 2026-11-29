@@ -1,0 +1,11 @@
+{
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    "files.eol": "\n",
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true,
+    "[vhdl]": { "editor.tabSize": 4, "editor.insertSpaces": true },
+    "files.exclude": {
+        "**/sim_build": true,
+        "**/__pycache__": true
+    }
+}
