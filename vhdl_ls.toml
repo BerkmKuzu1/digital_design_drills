@@ -4,7 +4,11 @@ standard = "2008"
 
 [libraries]
 work.files = [
-    "*/*/rtl/*.vhd",
-    "*/*/formal/*.vhd",
+    "*/rtl/*.vhd",
+    "*/tb/*.vhd",
+    "*/formal/*.vhd",
     "*/fpga/*.vhd",
+    "*/*/rtl/*.vhd",
+    "*/*/tb/*.vhd",
+    "*/*/formal/*.vhd",
 ]

@@ -11,7 +11,7 @@ ghdl plugin, SymbiYosys and cocotb.
 | # | Drill | Status |
 |---|-------|--------|
 | 01 | [CDC synchronizer library](01_cdc_sync/) | in progress |
-| 02 | Async FIFO | planned |
+| 02 | [Async FIFO](02_async_fifo/) | in progress |
 | 03 | Sync FIFO + skid buffer | planned |
 | 04 | UART | planned |
 | 05 | ALU / register file | planned |

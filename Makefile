@@ -1,4 +1,4 @@
-DRILLS := 01_cdc_sync
+DRILLS := 01_cdc_sync 02_async_fifo
 
 .PHONY: sim formal all clean
 all: sim formal
