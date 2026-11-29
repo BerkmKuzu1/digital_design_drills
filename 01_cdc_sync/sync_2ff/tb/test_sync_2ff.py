@@ -85,14 +85,16 @@ async def meta_latency_is_g_or_g_plus_1(dut):
 # ---------------------------------------------------------- pytest runners
 
 HERE = Path(__file__).resolve().parent
-SOURCES = [HERE.parent / "rtl" / "sync_2ff.vhd", HERE / "sync_2ff_meta.vhd"]
+RTL = [HERE.parent / "rtl" / "sync_2ff.vhd"]
+MODEL = [HERE / "sync_2ff_model.vhd"]  # same entity, with the metastability model
 
 
-def run(toplevel, test_name, g_stages):
-    build_dir = HERE / "sim_build" / f"{toplevel}_g{g_stages}"
+def run(sources, test_name, g_stages):
+    toplevel = "sync_2ff"
+    build_dir = HERE / "sim_build" / f"{sources[0].stem}_g{g_stages}"
     runner = get_runner("ghdl")
     runner.build(
-        sources=SOURCES,
+        sources=sources,
         hdl_toplevel=toplevel,
         build_args=["--std=08"],
         build_dir=build_dir,
@@ -117,9 +119,9 @@ def run(toplevel, test_name, g_stages):
 
 @pytest.mark.parametrize("g_stages", [2, 3])
 def test_rtl(g_stages):
-    run("sync_2ff", "latency_is_g_stages", g_stages)
+    run(RTL, "latency_is_g_stages", g_stages)
 
 
 @pytest.mark.parametrize("g_stages", [2, 3])
 def test_meta_model(g_stages):
-    run("sync_2ff_meta", "meta_latency_is_g_or_g_plus_1", g_stages)
+    run(MODEL, "meta_latency_is_g_or_g_plus_1", g_stages)
