@@ -85,4 +85,27 @@ wr_data ─►│ write ptr    │───►│  RAM      │───►│ r
 | Full / empty reached | Rate phases: fast write + slow read, and the reverse |
 | Overflow / underflow ignored | Testbench keeps pushing `wr_en` / `rd_en` while full / empty |
 | Exact capacity | Fill until `full`: exactly 2^`G_ADDR_W` words fit |
+| Real metastability behaviour | Every test also runs with `sync_2ff_model.vhd` instead of the RTL synchronizer: a bit that changed < 2 ns before the edge randomly arrives one edge later, independently per bit |
+| Pointer crossing rule (CDC) | cocotb monitor: every pointer value seen in the other domain must be a value the pointer really had shortly before |
 | Two testbench styles | `tb/tb_async_fifo.vhd` (plain VHDL) and `tb/test_async_fifo.py` (cocotb) |
+
+### Why the CDC monitor and the model are both needed
+
+Experiment: replace Gray with plain binary pointers (and the matching binary
+`full` rule). Results:
+
+| | real `sync_2ff` (ideal) | `sync_2ff_model` |
+|---|---|---|
+| data / order checks | pass | **pass** |
+| CDC pointer monitor | pass | **fail** (`saw 1111, a value the pointer never had`) |
+
+- With the ideal synchronizer all bits arrive on the same edge, so RTL
+  simulation can never show the problem.
+- Even with the model, the data checks pass: this FIFO only compares pointers
+  for equality and moves one word per clock, so a wrong pointer that lasts one
+  cycle never costs data. A FIFO with a fill-level output (`wptr - rptr`,
+  `almost_full`) would break.
+- The monitor checks the CDC rule directly, so it catches the bug regardless.
+
+The CDC monitor is in cocotb only: VHDL-2008 external names, needed to watch
+internal signals from a VHDL testbench, crash the GHDL 7.0-dev build in use.
