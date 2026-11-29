@@ -17,7 +17,7 @@ from pathlib import Path
 import cocotb
 import pytest
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 from cocotb_tools.runner import get_results, get_runner
 
@@ -106,6 +106,44 @@ async def reader(dut, n_words, scoreboard, stats):
     dut.rd_en.value = 0
 
 
+async def check_pointer_crossing(dut, src_ptr, dst_clk, dst_ptr, name, stats):
+    """CDC check: every pointer value that arrives in the other clock domain
+    must be a value the pointer really had shortly before.
+
+    Gray code guarantees this (only one bit changes at a time). A multi-bit
+    binary pointer does not: while 0111 -> 1000 crosses, the other side can
+    see 1111 or 0000. Our FIFO happens to survive such a value (it only
+    compares for equality, one word per clock), but a FIFO with a fill-level
+    output would not. So we check the rule itself, not its symptoms.
+    """
+    lookback_ns = (SYNC_STAGES + 2) * (WR_PERIOD_NS + RD_PERIOD_NS)
+    history = deque([(0.0, 0)])  # (time it took this value, value)
+    width = ADDR_W + 1
+
+    async def record():
+        while True:
+            await src_ptr.value_change
+            history.append((get_sim_time(unit="ns"), int(src_ptr.value)))
+            while len(history) > 2 and history[1][0] < get_sim_time(unit="ns") - 2 * lookback_ns:
+                history.popleft()
+
+    cocotb.start_soon(record())
+    while True:
+        await RisingEdge(dst_clk)
+        await ReadOnly()
+        now = get_sim_time(unit="ns")
+        seen = int(dst_ptr.value)
+        allowed = set()
+        for t, value in reversed(history):  # newest first
+            allowed.add(value)
+            if t <= now - lookback_ns:      # the value at the start of the window
+                break
+        assert seen in allowed, (
+            f"{name}: the other side saw {seen:0{width}b}, a value the pointer never had "
+            f"(recent values: {', '.join(f'{v:0{width}b}' for v in sorted(allowed))})")
+        stats[name] += 1
+
+
 # ------------------------------------------------------------ cocotb tests
 
 @cocotb.test()
@@ -113,7 +151,14 @@ async def random_traffic(dut):
     """Random data, random rates: everything must come out in order."""
     n_words = 2000
     scoreboard = deque()
-    stats = dict(full_cycles=0, empty_cycles=0, writes_while_full=0, reads_while_empty=0)
+    stats = dict(full_cycles=0, empty_cycles=0, writes_while_full=0, reads_while_empty=0,
+                 wptr_checks=0, rptr_checks=0)
+
+    # Watch both pointer crossings (internal signals of the FIFO).
+    cocotb.start_soon(check_pointer_crossing(
+        dut, dut.wgray, dut.rd_clk, dut.wgray_rclk, "wptr_checks", stats))
+    cocotb.start_soon(check_pointer_crossing(
+        dut, dut.rgray, dut.wr_clk, dut.rgray_wclk, "rptr_checks", stats))
 
     await setup(dut)
     w = cocotb.start_soon(writer(dut, n_words, scoreboard, stats))
@@ -177,10 +222,15 @@ async def fill_then_drain(dut):
 # ---------------------------------------------------------- pytest runners
 
 HERE = Path(__file__).resolve().parent
-SOURCES = [
-    HERE.parents[1] / "01_cdc_sync" / "sync_2ff" / "rtl" / "sync_2ff.vhd",
-    HERE.parent / "rtl" / "async_fifo.vhd",
-]
+SYNC_DIR = HERE.parents[1] / "01_cdc_sync" / "sync_2ff"
+FIFO_RTL = HERE.parent / "rtl" / "async_fifo.vhd"
+SYNC_FILES = {
+    # ideal: every pointer bit arrives on the same clock edge
+    "rtl": SYNC_DIR / "rtl" / "sync_2ff.vhd",
+    # realistic: a bit that changed right before the edge randomly
+    # arrives one edge later, independently of the other bits
+    "model": SYNC_DIR / "tb" / "sync_2ff_model.vhd",
+}
 
 # (write period ns, read period ns, G_ADDR_W)
 CONFIGS = [
@@ -191,12 +241,13 @@ CONFIGS = [
 ]
 
 
+@pytest.mark.parametrize("sync", ["rtl", "model"])
 @pytest.mark.parametrize("wr_ns,rd_ns,addr_w", CONFIGS)
-def test_async_fifo(wr_ns, rd_ns, addr_w):
-    build_dir = HERE / "sim_build" / f"cocotb_wr{wr_ns}_rd{rd_ns}_a{addr_w}"
+def test_async_fifo(wr_ns, rd_ns, addr_w, sync):
+    build_dir = HERE / "sim_build" / f"cocotb_{sync}_wr{wr_ns}_rd{rd_ns}_a{addr_w}"
     runner = get_runner("ghdl")
     runner.build(
-        sources=SOURCES,
+        sources=[SYNC_FILES[sync], FIFO_RTL],
         hdl_toplevel="async_fifo",
         build_args=["--std=08"],
         build_dir=build_dir,

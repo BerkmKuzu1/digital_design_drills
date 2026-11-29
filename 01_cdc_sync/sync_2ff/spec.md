@@ -57,6 +57,10 @@ asynchronous input pin) into the `clk_dst` domain. It is the basic part that
   `q` shows the real input whatever the start value was. `G_INIT` sets the
   FPGA power-up value.
 - **Metastability model lives in the testbench, not in the RTL.**
-  `tb/sync_2ff_meta.vhd` wraps the real `sync_2ff` and, each time `d_async`
-  changes, randomly delays the change past the next `clk_dst` edge. The RTL
-  stays a plain chain that synthesis sees as it is.
+  `tb/sync_2ff_model.vhd` is a drop-in replacement for `rtl/sync_2ff.vhd`
+  (same entity). When `d_async` changed less than 2 ns before a `clk_dst`
+  edge, the first stage randomly captures the old or the new value, which
+  gives the real `G_STAGES` / `G_STAGES + 1` latency jitter. Only changes
+  close to the edge are affected, as in real hardware. Designs that use
+  `sync_2ff` (like the async FIFO) compile this file instead of the RTL to
+  be tested against it. The RTL stays a plain chain.

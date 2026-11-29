@@ -1,0 +1,36 @@
+# Formal proof of arb_rr (properties in arb_rr_props.vhd).
+#   sby -f arb_rr.sby            all tasks
+#   sby -f arb_rr.sby prove_n4   one task
+# A proof is for one value of G_N, so we prove several (5 is not a power of 2).
+# The cover task asks the solver for example traces of the worst-case wait.
+
+[tasks]
+prove_n2 n2 prove
+prove_n3 n3 prove
+prove_n4 n4 prove
+prove_n5 n5 prove
+prove_n8 n8 prove
+cover_n4 n4 cover
+
+[options]
+prove: mode prove
+prove: depth 12
+cover: mode cover
+cover: depth 20
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i ghdl
+n2: ghdl --std=08 -gG_N=2 arb_fixed.vhd arb_rr.vhd arb_rr_props.vhd -e arb_rr_props
+n3: ghdl --std=08 -gG_N=3 arb_fixed.vhd arb_rr.vhd arb_rr_props.vhd -e arb_rr_props
+n4: ghdl --std=08 -gG_N=4 arb_fixed.vhd arb_rr.vhd arb_rr_props.vhd -e arb_rr_props
+n5: ghdl --std=08 -gG_N=5 arb_fixed.vhd arb_rr.vhd arb_rr_props.vhd -e arb_rr_props
+n8: ghdl --std=08 -gG_N=8 arb_fixed.vhd arb_rr.vhd arb_rr_props.vhd -e arb_rr_props
+prep -top arb_rr_props
+
+[files]
+../rtl/arb_fixed.vhd
+../rtl/arb_rr.vhd
+arb_rr_props.vhd

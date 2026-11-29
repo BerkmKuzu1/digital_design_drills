@@ -1,0 +1,272 @@
+-- Formal properties for axil_regs (run: make formal, in the drill folder).
+--
+-- This is a PSL "verification unit" (vunit). It is bound to the
+-- architecture axil_regs(rtl): GHDL pastes everything below INTO that
+-- architecture, so it can see the ports AND the internal signals, without
+-- touching the RTL file. (VHDL has no hierarchical references; a vunit is
+-- the VHDL way to attach checks to a design, like "bind" elsewhere.)
+-- The DUT's inputs are free: the solver may drive them any way it likes,
+-- except where we "assume" something.
+--
+-- Sections:
+--   1. Bookkeeping: what the master has sent, a shadow copy of ONE register
+--   2. Assumptions: the master follows the AXI rules
+--   3. Asserts: the slave follows the AXI rules
+--   4. Asserts: functional (written bytes come back, WSTRB, decode, regs_out)
+--   5. Helper asserts that make the k-induction proof go through
+--   6. Covers: show that full writes and reads (and the corner cases) happen
+
+vunit axil_regs_props (axil_regs(rtl)) {
+
+    ---------------------------------------------------------------------------
+    -- 1. BOOKKEEPING (ordinary VHDL, only exists in the formal model)
+    ---------------------------------------------------------------------------
+
+    -- '0' in the very first cycle only. Registers have no defined value
+    -- before the first reset edge, so most checks start after it.
+    signal f_past_valid : std_logic := '0';
+
+    -- The "arbitrary address" trick: the solver picks ANY slot for f_slot
+    -- at the start and it never changes. A proof that passes for an
+    -- arbitrary slot holds for every slot, but we only need to model one.
+    signal f_slot : slot_t;
+    attribute anyconst : boolean;
+    attribute anyconst of f_slot : signal is true;
+
+    -- one-cycle handshake flags
+    signal f_aw_hs, f_w_hs, f_b_hs, f_ar_hs, f_r_hs : std_logic;
+
+    -- what the master has sent and not yet got an answer for
+    signal f_aw_pend : std_logic := '0';  -- AW taken, B not yet taken
+    signal f_w_pend  : std_logic := '0';  -- W taken, B not yet taken
+    signal f_ar_pend : std_logic := '0';  -- AR taken, R not yet taken
+    signal f_aw_slot : slot_t;                          -- slot of that AW
+    signal f_wdata   : std_logic_vector(31 downto 0);   -- data of that W
+    signal f_wstrb   : std_logic_vector(3 downto 0);
+
+    -- shadow of register f_slot (meaningful when f_slot < G_NUM_REGS),
+    -- updated when the master takes the B response
+    signal f_shadow  : std_logic_vector(31 downto 0) := (others => '0');
+    signal f_merged  : std_logic_vector(31 downto 0);  -- f_shadow with the pending write applied
+    signal f_reg_exp : std_logic_vector(31 downto 0);  -- what register f_slot must hold NOW
+    signal f_reg_dut : std_logic_vector(31 downto 0);  -- what regs_out shows for f_slot
+    signal f_rd_exp  : std_logic_vector(31 downto 0);  -- what a read of f_slot must return
+    signal f_rd_resp : std_logic_vector(1 downto 0);
+    signal f_wr_resp : std_logic_vector(1 downto 0);   -- expected bresp for the pending write
+
+    -- the read in flight: was it to f_slot, and what must it return
+    signal f_ar_hit  : std_logic := '0';
+    signal f_r_data  : std_logic_vector(31 downto 0);
+    signal f_r_resp  : std_logic_vector(1 downto 0);
+
+    f_aw_hs <= s_axi_awvalid and aw_ready;
+    f_w_hs  <= s_axi_wvalid  and w_ready;
+    f_b_hs  <= b_valid       and s_axi_bready;
+    f_ar_hs <= s_axi_arvalid and ar_ready;
+    f_r_hs  <= r_valid       and s_axi_rready;
+
+    expect : process (all)
+    begin
+        -- shadow with the pending write merged in, byte by byte
+        f_merged <= f_shadow;
+        for b in 0 to 3 loop
+            if f_wstrb(b) = '1' then
+                f_merged(8*b+7 downto 8*b) <= f_wdata(8*b+7 downto 8*b);
+            end if;
+        end loop;
+
+        -- This slave writes the register on the edge that raises bvalid,
+        -- so while bvalid is high the register already holds the new value.
+        if b_valid = '1' and f_aw_slot = f_slot then
+            f_reg_exp <= f_merged;
+        else
+            f_reg_exp <= f_shadow;
+        end if;
+
+        -- regs_out, slice for f_slot (0 if f_slot is not a r/w register)
+        f_reg_dut <= (others => '0');
+        for i in 0 to G_NUM_REGS-1 loop
+            if f_slot = i then
+                f_reg_dut <= regs_out(32*i+31 downto 32*i);
+            end if;
+        end loop;
+
+        -- expected answer to a read of f_slot
+        if f_slot < G_NUM_REGS then
+            f_rd_exp  <= f_reg_exp;
+            f_rd_resp <= RESP_OKAY;
+        elsif f_slot = ID_SLOT then
+            f_rd_exp  <= ID_VALUE;
+            f_rd_resp <= RESP_OKAY;
+        else
+            f_rd_exp  <= (others => '0');
+            f_rd_resp <= RESP_SLVERR;
+        end if;
+
+        -- expected answer to the pending write (any slot)
+        if f_aw_slot < G_NUM_REGS then
+            f_wr_resp <= RESP_OKAY;
+        else
+            f_wr_resp <= RESP_SLVERR;
+        end if;
+    end process;
+
+    track : process (s_axi_aclk)
+    begin
+        if rising_edge(s_axi_aclk) then
+            f_past_valid <= '1';
+            if s_axi_aresetn = '0' then
+                f_aw_pend <= '0';
+                f_w_pend  <= '0';
+                f_ar_pend <= '0';
+                f_ar_hit  <= '0';
+                f_shadow  <= (others => '0');  -- reset clears the registers
+            else
+                -- responses taken: close the transaction (and update the shadow)
+                if f_b_hs = '1' then
+                    f_aw_pend <= '0';
+                    f_w_pend  <= '0';
+                    if f_aw_slot = f_slot then
+                        f_shadow <= f_merged;
+                    end if;
+                end if;
+                if f_r_hs = '1' then
+                    f_ar_pend <= '0';
+                end if;
+
+                -- requests taken: remember what the master asked for
+                if f_aw_hs = '1' then
+                    f_aw_pend <= '1';
+                    f_aw_slot <= slot_of(s_axi_awaddr);
+                end if;
+                if f_w_hs = '1' then
+                    f_w_pend <= '1';
+                    f_wdata  <= s_axi_wdata;
+                    f_wstrb  <= s_axi_wstrb;
+                end if;
+                if f_ar_hs = '1' then
+                    f_ar_pend <= '1';
+                    if slot_of(s_axi_araddr) = f_slot then
+                        f_ar_hit <= '1';
+                    else
+                        f_ar_hit <= '0';
+                    end if;
+                    f_r_data <= f_rd_exp;   -- the value the register has right now
+                    f_r_resp <= f_rd_resp;
+                end if;
+            end if;
+        end if;
+    end process;
+
+    default clock is rising_edge(s_axi_aclk);
+
+    ---------------------------------------------------------------------------
+    -- 2. ASSUMPTIONS: the master obeys AXI
+    ---------------------------------------------------------------------------
+
+    -- start in reset
+    assume_start_in_reset : assume always (f_past_valid = '0') -> (s_axi_aresetn = '0');
+
+    -- no requests during reset
+    assume_quiet_in_reset : assume always (s_axi_aresetn = '0') ->
+        (s_axi_awvalid = '0' and s_axi_wvalid = '0' and s_axi_arvalid = '0');
+
+    -- once valid is up, it stays up and the payload stays put until ready
+    -- (only a reset may end it early)
+    assume_aw_hold : assume always
+        {s_axi_aresetn = '1' and s_axi_awvalid = '1' and s_axi_awready = '0'} |=>
+        {s_axi_aresetn = '0' or (s_axi_awvalid = '1' and stable(s_axi_awaddr) and stable(s_axi_awprot))};
+    assume_w_hold : assume always
+        {s_axi_aresetn = '1' and s_axi_wvalid = '1' and s_axi_wready = '0'} |=>
+        {s_axi_aresetn = '0' or (s_axi_wvalid = '1' and stable(s_axi_wdata) and stable(s_axi_wstrb))};
+    assume_ar_hold : assume always
+        {s_axi_aresetn = '1' and s_axi_arvalid = '1' and s_axi_arready = '0'} |=>
+        {s_axi_aresetn = '0' or (s_axi_arvalid = '1' and stable(s_axi_araddr) and stable(s_axi_arprot))};
+
+    -- (bready and rready are completely free: AXI lets the master do anything with them)
+
+    ---------------------------------------------------------------------------
+    -- 3. SLAVE OBEYS AXI
+    ---------------------------------------------------------------------------
+
+    -- a response stays up, unchanged, until the master takes it
+    assert_b_hold : assert always
+        {s_axi_aresetn = '1' and s_axi_bvalid = '1' and s_axi_bready = '0'} |=>
+        {s_axi_bvalid = '1' and stable(s_axi_bresp)};
+    assert_r_hold : assert always
+        {s_axi_aresetn = '1' and s_axi_rvalid = '1' and s_axi_rready = '0'} |=>
+        {s_axi_rvalid = '1' and stable(s_axi_rdata) and stable(s_axi_rresp)};
+
+    -- reset clears both responses
+    assert_reset_quiet : assert always
+        {s_axi_aresetn = '0'} |=> {s_axi_bvalid = '0' and s_axi_rvalid = '0'};
+
+    -- no B before BOTH the AW and the W handshake; no R before an AR
+    assert_b_needs_aw_w : assert always
+        (f_past_valid = '1' and s_axi_bvalid = '1') -> (f_aw_pend = '1' and f_w_pend = '1');
+    assert_r_needs_ar : assert always
+        (f_past_valid = '1' and s_axi_rvalid = '1') -> (f_ar_pend = '1');
+
+    -- at most one outstanding write and one outstanding read
+    assert_one_aw : assert always (f_past_valid = '1' and f_aw_hs = '1') -> (f_aw_pend = '0');
+    assert_one_w  : assert always (f_past_valid = '1' and f_w_hs  = '1') -> (f_w_pend  = '0');
+    assert_one_ar : assert always (f_past_valid = '1' and f_ar_hs = '1') -> (f_ar_pend = '0');
+
+    ---------------------------------------------------------------------------
+    -- 4. FUNCTIONAL
+    ---------------------------------------------------------------------------
+
+    -- bresp: OKAY for a r/w register, SLVERR for the ID register / unmapped
+    assert_bresp : assert always
+        (f_past_valid = '1' and s_axi_bvalid = '1') -> (s_axi_bresp = f_wr_resp);
+
+    -- a read of f_slot returns the shadow (all earlier writes, WSTRB applied),
+    -- the ID value, or 0 + SLVERR, as the address map says
+    assert_rdata : assert always
+        (f_past_valid = '1' and s_axi_rvalid = '1' and f_ar_hit = '1') ->
+        (s_axi_rdata = f_r_data and s_axi_rresp = f_r_resp);
+
+    -- regs_out shows the same value to the user logic
+    assert_regs_out : assert always
+        (f_past_valid = '1' and f_slot < G_NUM_REGS) -> (f_reg_dut = f_reg_exp);
+
+    ---------------------------------------------------------------------------
+    -- 5. HELPERS FOR K-INDUCTION
+    -- The induction step starts from ANY state that passed the asserts for k
+    -- cycles, even states the design can never reach. Example: the DUT has
+    -- parked an AW for slot 2 while our bookkeeping says slot 5. The master
+    -- may wait forever before sending W, so no depth k is ever enough to
+    -- rule such a state out. These asserts tie our bookkeeping to the DUT's
+    -- internal registers, which removes the impossible states. They are
+    -- proven like every other assert, so they add no unchecked trust.
+    ---------------------------------------------------------------------------
+
+    assert_h_aw   : assert always (f_past_valid = '1') -> (f_aw_pend = (aw_done or b_valid));
+    assert_h_w    : assert always (f_past_valid = '1') -> (f_w_pend  = (w_done  or b_valid));
+    assert_h_ar   : assert always (f_past_valid = '1') -> (f_ar_pend = r_valid);
+    assert_h_b    : assert always (f_past_valid = '1' and b_valid = '1') -> (aw_done = '0' and w_done = '0');
+    assert_h_slot : assert always (f_past_valid = '1' and aw_done = '1') -> (aw_slot = f_aw_slot);
+    assert_h_data : assert always (f_past_valid = '1' and w_done  = '1') -> (w_data = f_wdata and w_strb = f_wstrb);
+
+    ---------------------------------------------------------------------------
+    -- 6. COVERS (run by the "cover" task: each must be reachable)
+    ---------------------------------------------------------------------------
+
+    -- a full write: partial strobe, to a r/w register, response taken
+    cover_write : cover {f_past_valid = '1' and f_b_hs = '1' and s_axi_bresp = RESP_OKAY
+                         and f_wstrb /= "1111" and f_wstrb /= "0000"};
+    -- a full read that returns written (non-zero) data from a r/w register
+    cover_read  : cover {f_r_hs = '1' and f_ar_hit = '1' and f_slot < G_NUM_REGS
+                         and s_axi_rdata /= x"00000000"};
+    -- the three AW / W orders
+    cover_aw_first : cover {f_aw_hs = '1' and f_w_pend = '0' and f_w_hs = '0'};
+    cover_w_first  : cover {f_w_hs = '1' and f_aw_pend = '0' and f_aw_hs = '0'};
+    cover_together : cover {f_aw_hs = '1' and f_w_hs = '1'};
+    -- backpressure on B and R, then the handshake
+    cover_b_stall : cover {s_axi_bvalid = '1' and s_axi_bready = '0'; s_axi_bvalid = '1' and s_axi_bready = '1'};
+    cover_r_stall : cover {s_axi_rvalid = '1' and s_axi_rready = '0'; s_axi_rvalid = '1' and s_axi_rready = '1'};
+    -- error responses
+    cover_b_slverr : cover {f_b_hs = '1' and s_axi_bresp = RESP_SLVERR};
+    cover_r_slverr : cover {f_r_hs = '1' and s_axi_rresp = RESP_SLVERR};
+    cover_r_id     : cover {f_r_hs = '1' and s_axi_rdata = ID_VALUE};
+}

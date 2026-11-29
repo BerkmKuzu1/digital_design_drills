@@ -1,0 +1,25 @@
+# SymbiYosys job for axil_regs. Run from the drill folder: make formal
+# (or here: sby -f axil_regs.sby).
+#   prove: k-induction, all asserts hold in EVERY reachable state
+#   cover: find traces that reach each cover statement
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 20
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+plugin -i ghdl
+ghdl --std=08 axil_regs.vhd axil_regs_props.psl -e axil_regs
+prep -top axil_regs
+
+[files]
+../rtl/axil_regs.vhd
+axil_regs_props.psl

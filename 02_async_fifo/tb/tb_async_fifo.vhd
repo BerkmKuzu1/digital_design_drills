@@ -13,6 +13,10 @@
 -- edge; the FIFO acts on the RISING edge. So there are no races.
 --
 -- Run:  make vhdl   (in this folder)
+--
+-- The pointer-crossing (CDC) check lives only in the cocotb testbench: it
+-- needs the FIFO's internal signals, and VHDL-2008 external names
+-- (<< signal ... >>) crash the GHDL 7.0-dev build we use.
 
 library ieee;
 use ieee.std_logic_1164.all;
